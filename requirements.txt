@@ -1,0 +1,16 @@
+# Core (pinned to lower bounds that are known to work; newer versions are fine)
+torch>=2.0
+numpy>=1.24
+pandas>=2.0
+pyyaml>=6.0
+matplotlib>=3.7
+
+# Testing
+pytest>=7.4
+
+# Notes
+# - Tkinter is part of the Python standard library. On Debian/Ubuntu install the
+#   system package if `import tkinter` fails:  sudo apt-get install python3-tk
+# - CPU-only PyTorch (smaller download):
+#     pip install torch --index-url https://download.pytorch.org/whl/cpu
+# - CUDA builds: see https://pytorch.org/get-started/locally/

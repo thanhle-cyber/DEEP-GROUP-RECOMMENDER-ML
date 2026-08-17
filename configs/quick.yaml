@@ -1,0 +1,77 @@
+# Quick demo configuration: same code path as `default.yaml`, but tiny.
+# Intended for smoke tests, CI and laptop demos - NOT for reproducing numbers.
+#
+# Usage: python train.py --config configs/quick.yaml --stage all --model both
+
+seed: 42
+device: auto
+
+data:
+  dataset: ml-100k
+  raw_dir: data/raw
+  processed_dir: data/processed
+  n_users: 943
+  n_items: 1682
+  rating_min: 1.0
+  rating_max: 5.0
+  val_ratio: 0.10
+  test_ratio: 0.10
+  synthetic: false
+  synthetic_n_users: 60
+  synthetic_n_items: 80
+  synthetic_n_ratings: 3000
+  # Quick mode: subsample the individual rating table.
+  max_ratings: 20000
+
+model:
+  factors: 8
+  ncf_layers: [64, 32, 16, 8]
+  dropout: 0.0
+  output: linear
+  init_std: 0.1
+  init_output_bias: true
+
+group:
+  agg_layers: [64, 32, 16, 8]
+  agg_activation: relu
+  freeze_backbone: true
+  sizes: [3]
+  min_size: 2
+  max_size: 10
+  n_groups_train: 2000
+  n_groups_val: 400
+  n_groups_test: 400
+  target: mean
+  split_aware: true
+
+train_individual:
+  epochs: 2
+  batch_size: 256
+  lr: 0.001
+  optimizer: adam
+  loss: mae
+  early_stopping:
+    patience: 1
+    min_delta: 0.0001
+    monitor: val_mae
+
+train_group:
+  epochs: 2
+  batch_size: 256
+  lr: 0.001
+  optimizer: adam
+  loss: mae
+  early_stopping:
+    patience: 1
+    min_delta: 0.0001
+    monitor: val_mae
+
+paths:
+  checkpoints_dir: checkpoints
+  outputs_dir: outputs
+
+evaluate:
+  models: [ipa_gmf, ipa_ncf, mo_avg_gmf, mo_avg_ncf, ggmf, gncf]
+  metrics_csv: outputs/metrics.csv
+  metrics_json: outputs/metrics.json
+  plots_dir: outputs/plots

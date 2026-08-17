@@ -1,0 +1,96 @@
+# Default configuration - reproduction of
+# "Deep Neural Aggregation for Recommending Items to Group of Users"
+# (arXiv:2307.09447v1), MovieLens 100K.
+#
+# All paths are resolved relative to the project root (the directory that
+# contains this `configs/` folder) unless they are absolute.
+
+seed: 42
+device: auto            # auto | cpu | cuda
+
+data:
+  dataset: ml-100k
+  raw_dir: data/raw
+  processed_dir: data/processed
+  # MovieLens 100K fixed cardinalities (used for validation / GUI hints).
+  n_users: 943
+  n_items: 1682
+  rating_min: 1.0
+  rating_max: 5.0
+  # Individual rating split (random, seeded).
+  val_ratio: 0.10
+  test_ratio: 0.10
+  # If true, a synthetic dataset is generated instead of reading MovieLens.
+  # Used by the smoke test / unit tests only.
+  synthetic: false
+  synthetic_n_users: 60
+  synthetic_n_items: 80
+  synthetic_n_ratings: 3000
+
+model:
+  # Latent factor size of the individual backbones. The learned group
+  # aggregation MLP projects the multi-hot group vector into this space,
+  # therefore `agg_hidden + [factors]` must end with this value.
+  factors: 8
+  # NCF tower applied on top of [user_emb ; item_emb] (2 * factors input).
+  ncf_layers: [64, 32, 16, 8]
+  dropout: 0.0
+  # Paper-style output activation. `linear` predicts the rating directly,
+  # `sigmoid_scaled` squashes to [rating_min, rating_max].
+  output: linear
+  # Embedding init std. 0.1 (not the 0.01 typical of implicit-feedback NCF):
+  # with the bilinear GMF head, 0.01 makes rating regression converge very slowly.
+  init_std: 0.1
+  # Initialise the regression head bias at the mid-point of the rating scale
+  # ((rating_min + rating_max) / 2) so training starts from a sensible predictor.
+  init_output_bias: true
+
+group:
+  # Learned aggregation MLP: 943 (multi-hot) -> 64 -> 32 -> 16 -> 8 (ReLU).
+  agg_layers: [64, 32, 16, 8]
+  agg_activation: relu
+  # Freeze the individual backbone while training the aggregation MLP.
+  freeze_backbone: true
+  # Synthetic group generation.
+  sizes: [3, 4, 5]        # supported range: 2..10
+  min_size: 2
+  max_size: 10
+  n_groups_train: 20000
+  n_groups_val: 2500
+  n_groups_test: 2500
+  target: mean            # min | max | mean | median | mode
+  # Groups are drawn from the individual split of the same name so that no
+  # group-test rating was seen during individual training.
+  split_aware: true
+
+train_individual:
+  epochs: 100
+  batch_size: 64
+  lr: 0.001
+  optimizer: adam
+  loss: mae               # paper: mean absolute error
+  early_stopping:
+    patience: 5
+    min_delta: 0.0001
+    monitor: val_mae
+
+train_group:
+  epochs: 100
+  batch_size: 64
+  lr: 0.001
+  optimizer: adam
+  loss: mae
+  early_stopping:
+    patience: 5
+    min_delta: 0.0001
+    monitor: val_mae
+
+paths:
+  checkpoints_dir: checkpoints
+  outputs_dir: outputs
+
+evaluate:
+  models: [ipa_gmf, ipa_ncf, mo_avg_gmf, mo_avg_ncf, ggmf, gncf]
+  metrics_csv: outputs/metrics.csv
+  metrics_json: outputs/metrics.json
+  plots_dir: outputs/plots
