@@ -2,14 +2,9 @@
 
 ID mapping
 ----------
-MovieLens ships **1-based** ids (users ``1..943``, items ``1..1682``). Embedding
-tables need **0-based** contiguous indices, so we store
-
-``tensor_index = movielens_id - 1``
-
-for both users and items. The mapping is kept explicit (see
-:class:`RatingData.user_id_to_index`) so the GUI can accept the familiar 1-based
-MovieLens ids while the models receive 0-based indices.
+External user and item ids are mapped to contiguous, 0-based tensor indices.
+MovieLens happens to use consecutive 1-based ids, but the explicit mapping also
+supports filtered datasets and application/database ids with gaps.
 """
 
 from __future__ import annotations
@@ -64,7 +59,7 @@ class RatingData:
     user_ids: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.int64))
     item_ids: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.int64))
 
-    # -- id mapping helpers (1-based MovieLens id <-> 0-based tensor index) --
+    # -- external id <-> 0-based tensor index helpers ---------------------
     @property
     def user_id_to_index(self) -> Dict[int, int]:
         return {int(uid): i for i, uid in enumerate(self.user_ids)}
@@ -73,16 +68,16 @@ class RatingData:
     def item_id_to_index(self) -> Dict[int, int]:
         return {int(iid): i for i, iid in enumerate(self.item_ids)}
 
-    def user_index(self, movielens_user_id: int) -> int:
-        idx = self.user_id_to_index.get(int(movielens_user_id))
+    def user_index(self, user_id: int) -> int:
+        idx = self.user_id_to_index.get(int(user_id))
         if idx is None:
-            raise KeyError(f"Unknown user id {movielens_user_id}")
+            raise KeyError(f"Unknown user id {user_id}")
         return idx
 
-    def item_index(self, movielens_item_id: int) -> int:
-        idx = self.item_id_to_index.get(int(movielens_item_id))
+    def item_index(self, item_id: int) -> int:
+        idx = self.item_id_to_index.get(int(item_id))
         if idx is None:
-            raise KeyError(f"Unknown item id {movielens_item_id}")
+            raise KeyError(f"Unknown item id {item_id}")
         return idx
 
     def summary(self) -> dict:
@@ -188,27 +183,71 @@ def split_frame(
     val_ratio: float = 0.1,
     test_ratio: float = 0.1,
     seed: int = 42,
+    strategy: str = "random",
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Random, seeded split of the rating table into train/val/test."""
+    """Split ratings into train/validation/test.
+
+    ``random`` preserves the seeded protocol used by the original research
+    reproduction. ``temporal`` sorts interactions by timestamp and keeps the
+    newest interactions for validation/test, which is the safer default for
+    CineMatch experiments that simulate future recommendations.
+    """
     if not (0.0 <= val_ratio < 1.0 and 0.0 <= test_ratio < 1.0):
         raise ValueError("val_ratio and test_ratio must be in [0, 1)")
     if val_ratio + test_ratio >= 1.0:
         raise ValueError("val_ratio + test_ratio must be < 1")
-    rng = np.random.default_rng(seed)
-    perm = rng.permutation(len(df))
+    strategy = str(strategy).strip().lower()
+    if strategy not in {"random", "temporal"}:
+        raise ValueError("strategy must be 'random' or 'temporal'")
     n_val = int(round(len(df) * val_ratio))
     n_test = int(round(len(df) * test_ratio))
-    test_idx = perm[:n_test]
-    val_idx = perm[n_test : n_test + n_val]
-    train_idx = perm[n_test + n_val :]
-    take = lambda idx: df.iloc[np.sort(idx)].reset_index(drop=True)  # noqa: E731
-    return take(train_idx), take(val_idx), take(test_idx)
+    if strategy == "random":
+        rng = np.random.default_rng(seed)
+        perm = rng.permutation(len(df))
+        test_idx = perm[:n_test]
+        val_idx = perm[n_test : n_test + n_val]
+        train_idx = perm[n_test + n_val :]
+        take = lambda idx: df.iloc[np.sort(idx)].reset_index(drop=True)  # noqa: E731
+        return take(train_idx), take(val_idx), take(test_idx)
+
+    if "timestamp" not in df.columns:
+        raise ValueError("temporal split requires a 'timestamp' column")
+    ordered = df.sort_values(
+        ["timestamp", "user_id", "item_id"], kind="stable"
+    ).reset_index(drop=True)
+    n_train = len(ordered) - n_val - n_test
+    train = ordered.iloc[:n_train].reset_index(drop=True)
+    val = ordered.iloc[n_train : n_train + n_val].reset_index(drop=True)
+    test = ordered.iloc[n_train + n_val :].reset_index(drop=True)
+    return train, val, test
 
 
-def _to_split(df: pd.DataFrame) -> RatingSplit:
+def build_id_mapping(values: Iterable[int]) -> tuple[np.ndarray, Dict[int, int]]:
+    """Return sorted external ids and their contiguous tensor indices."""
+    ids = np.asarray(sorted({int(value) for value in values}), dtype=np.int64)
+    if ids.size == 0:
+        raise ValueError("cannot build an id mapping from an empty collection")
+    return ids, {int(value): index for index, value in enumerate(ids)}
+
+
+def _to_split(
+    df: pd.DataFrame,
+    user_id_to_index: Dict[int, int] | None = None,
+    item_id_to_index: Dict[int, int] | None = None,
+) -> RatingSplit:
+    if user_id_to_index is None:
+        _, user_id_to_index = build_id_mapping(df["user_id"])
+    if item_id_to_index is None:
+        _, item_id_to_index = build_id_mapping(df["item_id"])
+
+    try:
+        users = df["user_id"].map(user_id_to_index).to_numpy(dtype=np.int64)
+        items = df["item_id"].map(item_id_to_index).to_numpy(dtype=np.int64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("rating split contains an id missing from the mapping") from exc
     return RatingSplit(
-        users=(df["user_id"].to_numpy(dtype=np.int64) - 1),
-        items=(df["item_id"].to_numpy(dtype=np.int64) - 1),
+        users=users,
+        items=items,
         ratings=df["rating"].to_numpy(dtype=np.float32),
     )
 
@@ -229,14 +268,15 @@ def build_rating_data(cfg, seed: int | None = None) -> RatingData:
             n_ratings=int(data_cfg.get("synthetic_n_ratings", 3000)),
             seed=seed,
         )
-        n_users = int(data_cfg.get("synthetic_n_users", 60))
-        n_items = int(data_cfg.get("synthetic_n_items", 80))
     else:
         df = load_ml100k_frame(data_cfg.get("raw_dir", "data/raw"))
-        n_users = int(data_cfg.get("n_users", int(df["user_id"].max())))
-        n_items = int(data_cfg.get("n_items", int(df["item_id"].max())))
-        n_users = max(n_users, int(df["user_id"].max()))
-        n_items = max(n_items, int(df["item_id"].max()))
+
+    # Build mappings before quick-mode subsampling so model cardinalities remain
+    # stable and every id from the source dataset can be served later.
+    user_ids, user_id_to_index = build_id_mapping(df["user_id"])
+    item_ids, item_id_to_index = build_id_mapping(df["item_id"])
+    n_users = int(user_ids.size)
+    n_items = int(item_ids.size)
 
     max_ratings = data_cfg.get("max_ratings")
     if max_ratings and len(df) > int(max_ratings):
@@ -249,17 +289,18 @@ def build_rating_data(cfg, seed: int | None = None) -> RatingData:
         val_ratio=float(data_cfg.get("val_ratio", 0.1)),
         test_ratio=float(data_cfg.get("test_ratio", 0.1)),
         seed=seed,
+        strategy=str(data_cfg.get("split_strategy", "random")),
     )
     return RatingData(
-        train=_to_split(train_df),
-        val=_to_split(val_df),
-        test=_to_split(test_df),
+        train=_to_split(train_df, user_id_to_index, item_id_to_index),
+        val=_to_split(val_df, user_id_to_index, item_id_to_index),
+        test=_to_split(test_df, user_id_to_index, item_id_to_index),
         n_users=n_users,
         n_items=n_items,
         rating_min=float(data_cfg.get("rating_min", float(df["rating"].min()))),
         rating_max=float(data_cfg.get("rating_max", float(df["rating"].max()))),
-        user_ids=np.arange(1, n_users + 1, dtype=np.int64),
-        item_ids=np.arange(1, n_items + 1, dtype=np.int64),
+        user_ids=user_ids,
+        item_ids=item_ids,
     )
 
 
@@ -272,6 +313,16 @@ def save_processed(data: RatingData, processed_dir: str | Path = "data/processed
     meta = ensure_parent(out_dir / "summary.json")
     with open(meta, "w", encoding="utf-8") as fh:
         json.dump(data.summary(), fh, indent=2)
+    mappings = ensure_parent(out_dir / "id_mappings.json")
+    with open(mappings, "w", encoding="utf-8") as fh:
+        json.dump(
+            {
+                "user_ids": [int(value) for value in data.user_ids],
+                "item_ids": [int(value) for value in data.item_ids],
+            },
+            fh,
+            indent=2,
+        )
     return out_dir
 
 

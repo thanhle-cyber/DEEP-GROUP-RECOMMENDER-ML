@@ -54,7 +54,8 @@ def test_sigmoid_scaled_output_within_rating_range():
     model = build_backbone("ncf", 50, 40, factors=K, output="sigmoid_scaled",
                            rating_min=1.0, rating_max=5.0)
     out = model(torch.randint(0, 50, (32,)), torch.randint(0, 40, (32,)))
-    assert float(out.min()) >= 1.0 and float(out.max()) <= 5.0
+    detached = out.detach()
+    assert float(detached.min()) >= 1.0 and float(detached.max()) <= 5.0
 
 
 def test_aggregator_shape_and_paper_layers():

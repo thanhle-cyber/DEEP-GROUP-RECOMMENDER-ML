@@ -10,6 +10,7 @@ from src.data.dataloader import group_loaders, individual_loaders
 from src.data.dataset import (
     IndividualRatingDataset,
     build_rating_data,
+    build_id_mapping,
     load_ml100k_frame,
     make_synthetic_frame,
     multi_hot_from_members,
@@ -83,6 +84,35 @@ def test_split_is_reproducible():
     assert a.equals(b)
 
 
+def test_temporal_split_keeps_newest_interactions_for_test():
+    df = make_synthetic_frame(n_users=20, n_items=20, n_ratings=300, seed=2)
+    shuffled = df.sample(frac=1.0, random_state=7).reset_index(drop=True)
+    train, val, test = split_frame(
+        shuffled, val_ratio=0.2, test_ratio=0.2, strategy="temporal"
+    )
+    assert train["timestamp"].max() <= val["timestamp"].min()
+    assert val["timestamp"].max() <= test["timestamp"].min()
+    assert len(train) + len(val) + len(test) == len(df)
+
+
+def test_temporal_split_requires_timestamp():
+    df = make_synthetic_frame(n_users=10, n_items=10, n_ratings=50, seed=1)
+    with pytest.raises(ValueError, match="timestamp"):
+        split_frame(df.drop(columns="timestamp"), strategy="temporal")
+
+
+def test_unknown_split_strategy_raises():
+    df = make_synthetic_frame(n_users=10, n_items=10, n_ratings=50, seed=1)
+    with pytest.raises(ValueError, match="strategy"):
+        split_frame(df, strategy="future")
+
+
+def test_non_contiguous_ids_map_to_contiguous_indices():
+    ids, mapping = build_id_mapping([9001, 42, 9001, 107])
+    assert ids.tolist() == [42, 107, 9001]
+    assert mapping == {42: 0, 107: 1, 9001: 2}
+
+
 def test_invalid_ratios_raise():
     df = make_synthetic_frame(n_users=10, n_items=10, n_ratings=100, seed=3)
     with pytest.raises(ValueError):
@@ -131,6 +161,7 @@ def test_save_processed_writes_csvs(tiny_data, tmp_path):
     for name in ("train", "val", "test"):
         assert (out / f"{name}.csv").exists()
     assert (out / "summary.json").exists()
+    assert (out / "id_mappings.json").exists()
 
 
 def test_missing_movielens_raises_clear_error(tmp_path):

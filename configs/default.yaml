@@ -17,7 +17,9 @@ data:
   n_items: 1682
   rating_min: 1.0
   rating_max: 5.0
-  # Individual rating split (random, seeded).
+  # Keep `random` to reproduce the original paper implementation. CineMatch
+  # experiments should override this with `temporal`.
+  split_strategy: random       # random | temporal
   val_ratio: 0.10
   test_ratio: 0.10
   # If true, a synthetic dataset is generated instead of reading MovieLens.

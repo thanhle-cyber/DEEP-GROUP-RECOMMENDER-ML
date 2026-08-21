@@ -38,7 +38,7 @@ deep-group-recommender-ml100k/
 │   └── processed/            # optional train/val/test CSV dumps
 ├── src/
 │   ├── data/
-│   │   ├── dataset.py        # loading, 1-based→0-based mapping, splits, torch Datasets
+│   │   ├── dataset.py        # loading, explicit ID mapping, random/temporal splits
 │   │   ├── dataloader.py     # DataLoader factories (individual + group)
 │   │   ├── groups.py         # synthetic group generation (item-anchored)
 │   │   └── aggregation.py    # min / max / mean / median / mode targets
@@ -263,23 +263,32 @@ python predict_gui.py --list-checkpoints
 
 ---
 
-## 7. ID mapping: 1-based MovieLens ↔ 0-based tensors
+## 7. ID mapping and split protocol
 
-MovieLens ids are **1-based** (users `1..943`, items `1..1682`); embedding tables
-need **0-based** contiguous indices:
+External user/movie ids are mapped explicitly to contiguous **0-based** tensor
+indices. MovieLens ids happen to be consecutive (`1..943`, `1..1682`), but the
+same data layer also supports filtered/application datasets whose ids have gaps.
 
-```
-tensor_index = movielens_id - 1
-movielens_id = tensor_index + 1
-```
-
-* `src/data/dataset.py` converts on load (`RatingData.user_index` /
-  `item_index`, plus the `user_id_to_index` / `item_id_to_index` dictionaries);
+* `src/data/dataset.py` builds `user_id_to_index` and `item_id_to_index` from
+  the source data;
 * group records, `members` arrays and multi-hot vectors are **all 0-based**
   (padding uses `-1`);
 * the GUI/CLI accept and print **1-based** ids and convert internally;
 * `n_users = 943` in the config is exactly the multi-hot input dimension of the
   aggregation MLP.
+* `save_processed(...)` writes `id_mappings.json` beside the processed splits,
+  allowing serving code to reuse the training mapping.
+
+`data.split_strategy` selects the rating protocol:
+
+* `random` (default) preserves the seeded protocol used by the original
+  GGMF/GNCF reproduction;
+* `temporal` orders interactions by timestamp and reserves the newest ones for
+  validation/test. CineMatch experiments should use it, for example:
+
+```bash
+python train.py --stage all --model both --set data.split_strategy=temporal
+```
 
 ---
 
