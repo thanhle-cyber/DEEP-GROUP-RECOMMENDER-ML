@@ -1,0 +1,35 @@
+# Primary CineMatch experiment protocol. Loaded on top of default.yaml.
+seed: 42
+device: auto
+
+data:
+  split_strategy: user_temporal
+  val_ratio: 0.10
+  test_ratio: 0.10
+
+model:
+  factors: 32
+  ncf_layers: [128, 64, 32]
+  dropout: 0.10
+  output: sigmoid_scaled
+
+train_individual:
+  epochs: 20
+  batch_size: 256
+  lr: 0.001
+  optimizer: adamw
+  loss: mse
+  early_stopping:
+    patience: 3
+    min_delta: 0.0001
+    monitor: val_rmse
+
+cinematch:
+  relevance_threshold: 4.0
+  top_k: 10
+  negatives_per_user: 100
+  mf_factors: 32
+  hybrid_feature_dim: 16
+  hybrid_layers: [128, 64, 32]
+  text_encoder: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  misery_threshold: 2.5

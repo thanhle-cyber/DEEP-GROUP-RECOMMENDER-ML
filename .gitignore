@@ -11,6 +11,12 @@ checkpoints/*
 !checkpoints/.gitkeep
 outputs/*
 !outputs/.gitkeep
+artifacts/*
+!artifacts/README.md
+
+# Application runtime data
+data/*.db
+data/*.db-*
 
 # Python
 __pycache__/
@@ -21,3 +27,8 @@ __pycache__/
 venv/
 *.egg-info/
 .DS_Store
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo

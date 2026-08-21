@@ -107,6 +107,23 @@ def test_unknown_split_strategy_raises():
         split_frame(df, strategy="future")
 
 
+def test_user_temporal_split_keeps_each_users_newest_interactions():
+    df = make_synthetic_frame(n_users=12, n_items=20, n_ratings=180, seed=5)
+    train, val, test = split_frame(
+        df.sample(frac=1, random_state=3), val_ratio=0.2, test_ratio=0.2,
+        strategy="user_temporal",
+    )
+    assert len(train) + len(val) + len(test) == len(df)
+    for user_id, user_train in train.groupby("user_id"):
+        user_val = val[val["user_id"] == user_id]
+        user_test = test[test["user_id"] == user_id]
+        if not user_val.empty:
+            assert user_train["timestamp"].max() <= user_val["timestamp"].min()
+        if not user_test.empty:
+            previous = user_val if not user_val.empty else user_train
+            assert previous["timestamp"].max() <= user_test["timestamp"].min()
+
+
 def test_non_contiguous_ids_map_to_contiguous_indices():
     ids, mapping = build_id_mapping([9001, 42, 9001, 107])
     assert ids.tolist() == [42, 107, 9001]

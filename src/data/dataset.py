@@ -188,17 +188,17 @@ def split_frame(
     """Split ratings into train/validation/test.
 
     ``random`` preserves the seeded protocol used by the original research
-    reproduction. ``temporal`` sorts interactions by timestamp and keeps the
-    newest interactions for validation/test, which is the safer default for
-    CineMatch experiments that simulate future recommendations.
+    reproduction. ``temporal`` uses one global time boundary. ``user_temporal``
+    reserves each user's newest interactions and is the primary CineMatch
+    ranking protocol because every sufficiently active user remains evaluable.
     """
     if not (0.0 <= val_ratio < 1.0 and 0.0 <= test_ratio < 1.0):
         raise ValueError("val_ratio and test_ratio must be in [0, 1)")
     if val_ratio + test_ratio >= 1.0:
         raise ValueError("val_ratio + test_ratio must be < 1")
     strategy = str(strategy).strip().lower()
-    if strategy not in {"random", "temporal"}:
-        raise ValueError("strategy must be 'random' or 'temporal'")
+    if strategy not in {"random", "temporal", "user_temporal"}:
+        raise ValueError("strategy must be 'random', 'temporal' or 'user_temporal'")
     n_val = int(round(len(df) * val_ratio))
     n_test = int(round(len(df) * test_ratio))
     if strategy == "random":
@@ -212,6 +212,32 @@ def split_frame(
 
     if "timestamp" not in df.columns:
         raise ValueError("temporal split requires a 'timestamp' column")
+    if strategy == "user_temporal":
+        train_parts, val_parts, test_parts = [], [], []
+        for _, user_frame in df.groupby("user_id", sort=True):
+            ordered_user = user_frame.sort_values(
+                ["timestamp", "item_id"], kind="stable"
+            ).reset_index(drop=True)
+            size = len(ordered_user)
+            if size < 2:
+                train_parts.append(ordered_user)
+                continue
+            user_test = max(1, int(round(size * test_ratio))) if test_ratio > 0 else 0
+            user_val = max(1, int(round(size * val_ratio))) if val_ratio > 0 and size >= 3 else 0
+            overflow = max(user_test + user_val - (size - 1), 0)
+            reduce_val = min(user_val, overflow)
+            user_val -= reduce_val
+            overflow -= reduce_val
+            user_test -= min(user_test, overflow)
+            boundary = size - user_test - user_val
+            train_parts.append(ordered_user.iloc[:boundary])
+            if user_val:
+                val_parts.append(ordered_user.iloc[boundary : boundary + user_val])
+            if user_test:
+                test_parts.append(ordered_user.iloc[boundary + user_val :])
+        empty = df.iloc[:0].copy()
+        combine = lambda parts: pd.concat(parts, ignore_index=True) if parts else empty.copy()  # noqa: E731
+        return combine(train_parts), combine(val_parts), combine(test_parts)
     ordered = df.sort_values(
         ["timestamp", "user_id", "item_id"], kind="stable"
     ).reset_index(drop=True)
